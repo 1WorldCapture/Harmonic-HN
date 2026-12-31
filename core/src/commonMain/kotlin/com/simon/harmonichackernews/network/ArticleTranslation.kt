@@ -35,31 +35,7 @@ data class RenderedArticle(val lang: String, val blocks: List<ArticleBlock>) {
     private fun sample() = blocks.asSequence().flatMap { it.runs }.filter { it.prose }
         .take(200).joinToString(" ") { it.text }.take(4000)
 
-    fun inLanguage(target: ArticleLanguage): Boolean {
-        val text = sample().lowercase()
-        val hint = lang.lowercase().replace('_', '-')
-        val letters = text.count(Char::isLetter)
-        if (text.any { it in 'ぁ'..'ヿ' }) return target == ArticleLanguage.JAPANESE
-        if (text.count { it in '가'..'힣' } * 3 > letters) return target == ArticleLanguage.KOREAN
-        if (text.count { it in '一'..'鿿' } * 3 > letters) {
-            val traditional = hint.startsWith("zh-hant") || hint == "zh-tw" || hint == "zh-hk" ||
-                text.any { it in "這個們會國裡說時學體與為開發譯讀網頁應軟語後過來" }
-            return target == if (traditional) ArticleLanguage.TRADITIONAL_CHINESE else ArticleLanguage.SIMPLIFIED_CHINESE
-        }
-        if (text.count { it in 'а'..'я' } * 2 > letters) return target == ArticleLanguage.RUSSIAN
-        if (hint.isNotBlank()) return hint.substringBefore('-') == target.code
-        val words = text.split(Regex("[^a-zà-ÿ]+"))
-        val markers = when (target) {
-            ArticleLanguage.ENGLISH -> "the and this that with for are is of to"
-            ArticleLanguage.FRENCH -> "les des une est pour dans avec que sur du"
-            ArticleLanguage.GERMAN -> "der die das und ist mit für den von ein"
-            ArticleLanguage.SPANISH -> "el los las una que con en del por para"
-            ArticleLanguage.PORTUGUESE -> "os as uma que com em do da para não"
-            ArticleLanguage.ITALIAN -> "il gli della con che una per nel dei sono"
-            else -> return false
-        }.split(' ')
-        return markers.count { it in words } >= 3
-    }
+    fun inLanguage(target: ArticleLanguage) = target.matchesText(sample(), lang)
 
     companion object {
         fun decode(result: String?): RenderedArticle? {
@@ -69,6 +45,32 @@ data class RenderedArticle(val lang: String, val blocks: List<ArticleBlock>) {
             }
         }
     }
+}
+
+internal fun ArticleLanguage.matchesText(sample: String, lang: String = ""): Boolean {
+    val text = sample.lowercase()
+    val hint = lang.lowercase().replace('_', '-')
+    val letters = text.count(Char::isLetter)
+    if (text.any { it in 'ぁ'..'ヿ' }) return this == ArticleLanguage.JAPANESE
+    if (text.count { it in '가'..'힣' } * 3 > letters) return this == ArticleLanguage.KOREAN
+    if (text.count { it in '一'..'鿿' } * 3 > letters) {
+        val traditional = hint.startsWith("zh-hant") || hint == "zh-tw" || hint == "zh-hk" ||
+            text.any { it in "這個們會國裡說時學體與為開發譯讀網頁應軟語後過來" }
+        return this == if (traditional) ArticleLanguage.TRADITIONAL_CHINESE else ArticleLanguage.SIMPLIFIED_CHINESE
+    }
+    if (text.count { it in 'а'..'я' } * 2 > letters) return this == ArticleLanguage.RUSSIAN
+    if (hint.isNotBlank()) return hint.substringBefore('-') == code
+    val words = text.split(Regex("[^a-zà-ÿ]+"))
+    val markers = when (this) {
+        ArticleLanguage.ENGLISH -> "the and this that with for are is of to"
+        ArticleLanguage.FRENCH -> "les des une est pour dans avec que sur du"
+        ArticleLanguage.GERMAN -> "der die das und ist mit für den von ein"
+        ArticleLanguage.SPANISH -> "el los las una que con en del por para"
+        ArticleLanguage.PORTUGUESE -> "os as uma que com em do da para não"
+        ArticleLanguage.ITALIAN -> "il gli della con che una per nel dei sono"
+        else -> return false
+    }.split(' ')
+    return markers.count { it in words } >= 3
 }
 
 data class ArticleProgress(val blocks: List<ArticleBlock>, val completed: Int, val total: Int)

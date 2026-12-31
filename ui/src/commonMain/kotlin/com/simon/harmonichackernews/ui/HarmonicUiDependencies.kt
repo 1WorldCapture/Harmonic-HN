@@ -11,6 +11,7 @@ import com.simon.harmonichackernews.app.HarmonicAppComposition
 import com.simon.harmonichackernews.app.HarmonicSceneComposition
 import com.simon.harmonichackernews.presentation.UserProfileRuntime
 import com.simon.harmonichackernews.presentation.UserProfileSession
+import com.simon.harmonichackernews.network.CloudCommentTranslation
 import com.simon.harmonichackernews.network.ReferenceLinkPreviewRuntime
 import com.simon.harmonichackernews.settings.DataSettingsRuntime
 import com.simon.harmonichackernews.platform.LocalCalendarDate
@@ -120,8 +121,20 @@ fun ProvideHarmonicUiDependencies(
         dependencies.installBundledResources()
     }
     val settings = dependencies.settings
-    LaunchedEffect(settings, dependencies.platform.commentTranslation) {
-        val service = dependencies.platform.commentTranslation ?: return@LaunchedEffect
+    val native = dependencies.platform.commentTranslation
+    val ai = dependencies.aiSummarySettings
+    val translation = if (native != null && ai.cloudAiSupported) {
+        val selection by ai.updates.collectAsStateWithLifecycle(initialValue = remember(ai) { ai.snapshot() })
+        if (selection.cloudComments) {
+            remember(dependencies, selection.translationProvider, selection.translationModel, selection.targetLanguage,
+                selection.translationConfigured, selection.explicitlyEnabled) {
+                CloudCommentTranslation(ai, dependencies.network.summaryUseCase, selection)
+            }
+        } else native
+    } else native
+    LaunchedEffect(settings, translation) {
+        val service = translation ?: return@LaunchedEffect
+        if (service is CloudCommentTranslation) return@LaunchedEffect
         settings.updates.map { it.comments.translation.enabled }.distinctUntilChanged().collect { enabled ->
             if (enabled) {
                 try {
@@ -139,7 +152,7 @@ fun ProvideHarmonicUiDependencies(
     }.collectAsStateWithLifecycle(initialValue = remember(settings) { settings.snapshot().surfaceEffects })
     CompositionLocalProvider(
         LocalHarmonicUiDependencies provides dependencies,
-        LocalCommentTranslation provides dependencies.platform.commentTranslation,
+        LocalCommentTranslation provides translation,
         LocalHazePreferences provides surfaceEffects,
     ) {
         AppDialogBackdropHost(content)

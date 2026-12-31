@@ -15,6 +15,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.simon.harmonichackernews.network.CloudCommentTranslation
+import com.simon.harmonichackernews.ui.LocalHarmonicUiDependencies
 import com.simon.harmonichackernews.resources.Res
 import com.simon.harmonichackernews.resources.ic_info
 import com.simon.harmonichackernews.resources.ic_translate
@@ -46,9 +48,11 @@ import org.jetbrains.compose.resources.painterResource
 import kotlin.time.Clock
 
 @Composable
-fun CommentTranslationSettingsRoute(repository: AppSettingsRepository, onBack: () -> Unit) {
+fun CommentTranslationSettingsRoute(repository: AppSettingsRepository, onBack: () -> Unit, onAiFeatures: (() -> Unit)? = null) {
+    val dependencies = LocalHarmonicUiDependencies.current
     val service = LocalCommentTranslation.current
-    val options = service?.rememberLanguageOptions()
+    val cloud = service as? CloudCommentTranslation
+    val options = dependencies.platform.commentTranslation?.rememberLanguageOptions()
     if (service == null || options == null || options.names.isEmpty()) {
         SettingsPage(title = "Comment translation", showNavigation = true, onBack = onBack) {
             item {
@@ -80,15 +84,32 @@ fun CommentTranslationSettingsRoute(repository: AppSettingsRepository, onBack: (
         },
         pinnedContent = {
             TranslationCommentPreview(
-                display, language = prefs.language.takeIf { it in languages } ?: defaultLanguage,
+                display, language = cloud?.language?.code ?: prefs.language.takeIf { it in languages } ?: defaultLanguage,
                 bookmarksEnabled = settings.general.bookmarksEnabled,
             )
         },
     ) {
         item {
             SettingsCategory("Translation") {
+                if (onAiFeatures != null && dependencies.aiSummarySettings.cloudAiSupported) {
+                    SegmentedSetting(
+                        title = "Translation engine",
+                        options = listOf(false to "On device", true to "Cloud LLM"),
+                        selected = cloud != null, onSelected = dependencies.aiSummarySettings::setCloudComments,
+                    )
+                    SettingsDivider()
+                    if (cloud != null) {
+                        SettingRow(if (cloud.ready) "${cloud.model.provider.name} · ${cloud.model.name}" else "Set up cloud translation",
+                            if (cloud.ready) "${cloud.language.label} · Same as article translation"
+                            else "Enable Cloud in AI features and choose a translation model.",
+                            Res.drawable.ic_translate, onClick = onAiFeatures)
+                        SettingsDivider()
+                    }
+                }
                 SegmentedSetting(
-                    title = "Translate comments", summary = prefs.mode.description,
+                    title = "Translate comments",
+                    summary = if (cloud != null && prefs.mode == CommentTranslationMode.Automatic)
+                        "Translate visible comments without preloading replies." else prefs.mode.description,
                     options = CommentTranslationMode.entries.map { it to it.label },
                     selected = prefs.mode, onSelected = repository::setTranslationMode,
                 )
@@ -100,16 +121,20 @@ fun CommentTranslationSettingsRoute(repository: AppSettingsRepository, onBack: (
                     enabled = prefs.enabled && prefs.mode == CommentTranslationMode.Automatic,
                     onCheckedChange = { repository.setCommentBoolean(CommentBooleanPreference.SHOW_ORIGINAL_WHILE_TRANSLATING, it) },
                 )
-                SettingsDivider()
-                SettingRow("Translate to", languages[prefs.language] ?: defaultLabel, Res.drawable.ic_translate,
-                    onClick = { chooseLanguage = true })
+                if (cloud == null) {
+                    SettingsDivider()
+                    SettingRow("Translate to", languages[prefs.language] ?: defaultLabel, Res.drawable.ic_translate,
+                        onClick = { chooseLanguage = true })
+                }
             }
         }
         item {
             Column(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) {
-                val explanation = if (service.requiresGoogleAttribution)
-                    "Google Translate runs on this device. Language models download on first use."
-                else "Comments are translated on this device. iOS may ask you to download a language."
+                val explanation = when {
+                    cloud != null -> "Comment text is sent to ${cloud.model.provider.name} for translation. API charges may apply."
+                    service.requiresGoogleAttribution -> "Google Translate runs on this device. Language models download on first use."
+                    else -> "Comments are translated on this device. iOS may ask you to download a language."
+                }
                 Text(explanation,
                     style = MaterialTheme.typography.bodySmall)
                 if (service.requiresGoogleAttribution) {
@@ -150,7 +175,7 @@ private fun TranslationCommentPreview(display: CommentDisplaySettings, language:
     val service = LocalCommentTranslation.current ?: return
     val prefs = display.translation
     val actions = remember { HeaderPreviewActions() }
-    val controller = remember(prefs, language) {
+    val controller = remember(prefs, language, service) {
         CommentsScreenController.create(
             shouldSmoothScroll = { false },
             story = StoryListItemSnapshot(StorySnapshot(id = -1), StoryPresentationSnapshot()),
@@ -171,10 +196,14 @@ private fun TranslationCommentPreview(display: CommentDisplaySettings, language:
             downvotedCommentIds = if (actions.downvoted) setOf(sample.id) else emptySet(),
         ))
     }
-    val key = sample.translationKey(language.takeIf { prefs.enabled && prefs.mode != CommentTranslationMode.Details })
+    val cloud = service as? CloudCommentTranslation
+    val key = sample.translationKey(language.takeIf {
+        prefs.enabled && prefs.mode != CommentTranslationMode.Details && cloud?.ready != false
+    }, service)
     val translations = controller.translations
     LaunchedEffect(controller, key) {
-        if (key != null && prefs.mode == CommentTranslationMode.Automatic && translations[key] == null) {
+        // Opening settings must never trigger a paid request for the sample comment.
+        if (cloud == null && key != null && prefs.mode == CommentTranslationMode.Automatic && translations[key] == null) {
             // Let the preview demonstrate the waiting state even with a cached model.
             delay(650)
             if (translations[key] == null) translations.toggle(key, service)
@@ -187,7 +216,8 @@ private fun TranslationCommentPreview(display: CommentDisplaySettings, language:
         storyAuthor = null, accountUser = null, userTag = null, subtreeReplyCount = 0,
         collapseParent = true, showTopLevelIndicator = false, isThreadRow = true, age = "1h",
         translationEnabled = true,
-        waitingForTranslation = key != null && prefs.waitingToShowTranslation(translations[key]),
+        waitingForTranslation = key != null && (cloud == null || translations[key]?.loading == true) &&
+            prefs.waitingToShowTranslation(translations[key]),
         translatedHtml = translations[key]?.visibleHtml, translationNotice = translations[key]?.notice,
         headerAction = {
             AnimatedContent(key, contentKey = { it != null }, label = "Preview translate button") { buttonKey ->

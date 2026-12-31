@@ -551,8 +551,8 @@ private fun CommentActionCardContent(
         }
     }
     val linkColor = MaterialTheme.colorScheme.primary
-    val translationKey = comment.translationKey(translationTarget(settings.translation))
-    val translations = if (settings.translation.mode == CommentTranslationMode.Details) {
+    val translationKey = comment.translationKey(translationTarget(settings.translation), LocalCommentTranslation.current)
+    val translations = if (settings.translation.mode == CommentTranslationMode.Details && translationKey?.model == null) {
         remember(comment.id) { CommentTranslations() }
     } else controller.translations
     val translation = translations[translationKey]

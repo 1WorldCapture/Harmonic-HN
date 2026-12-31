@@ -32,6 +32,7 @@ object AiSummaryPreferenceKeys {
     const val TRANSLATION_MODEL = "pref_ai_translation_model"
     const val TARGET_LANGUAGE = "pref_ai_article_target_language"
     const val AUTO_TRANSLATE = "pref_ai_auto_translate_article"
+    const val CLOUD_COMMENTS = "pref_ai_cloud_comment_translation"
     const val DISCUSSION_SYSTEM_PROMPT = "pref_ai_discussion_system_prompt"
     const val SYSTEM_PROMPT = "pref_ai_summary_system_prompt"
     const val STREAM_RESPONSES = "pref_ai_summary_stream_responses"
@@ -96,6 +97,7 @@ data class AiSummarySettingsSnapshot(
     val enableBoldFormatting: Boolean,
     val showAdditionalInfo: Boolean,
     val credentialsLoaded: Boolean = true,
+    val cloudComments: Boolean = false,
 ) {
     val baseUrl get() = summaryProvider.baseUrl
     val requestModel: String get() = AiSummaryProviders.getModelForRequest(baseUrl, model)
@@ -179,6 +181,7 @@ class AiSummarySettingsRepository(
             translationApiKey = keys?.get(translation.id).orEmpty(),
             targetLanguage = ArticleLanguage.entries.find { it.code == targetCode } ?: ArticleLanguage.SIMPLIFIED_CHINESE,
             autoTranslate = store.getBoolean(AiSummaryPreferenceKeys.AUTO_TRANSLATE, true),
+            cloudComments = cloudAiSupported && store.getBoolean(AiSummaryPreferenceKeys.CLOUD_COMMENTS, false),
             explicitlyEnabled = if (store.contains(AiSummaryPreferenceKeys.ENABLED)) {
                 store.getBoolean(AiSummaryPreferenceKeys.ENABLED, false)
             } else null,
@@ -198,6 +201,7 @@ class AiSummarySettingsRepository(
     }
 
     fun setAutoTranslate(value: Boolean) = store.putBoolean(AiSummaryPreferenceKeys.AUTO_TRANSLATE, value)
+    fun setCloudComments(value: Boolean) = store.putBoolean(AiSummaryPreferenceKeys.CLOUD_COMMENTS, value)
     fun setTargetLanguage(value: ArticleLanguage) = store.putString(AiSummaryPreferenceKeys.TARGET_LANGUAGE, value.code)
 
     fun selectModel(provider: CloudProvider, model: String, translation: Boolean) {

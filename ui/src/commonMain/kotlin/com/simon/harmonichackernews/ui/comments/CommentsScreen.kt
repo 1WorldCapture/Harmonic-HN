@@ -2,6 +2,7 @@ package com.simon.harmonichackernews.ui.comments
 
 import com.simon.harmonichackernews.settings.GlassSurface
 import com.simon.harmonichackernews.ui.common.usesGlass
+import com.simon.harmonichackernews.network.CloudCommentTranslation
 import com.simon.harmonichackernews.settings.CommentTranslationMode
 import com.simon.harmonichackernews.settings.UserTagsSnapshot
 
@@ -64,6 +65,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -258,9 +262,18 @@ fun CommentsScreen(
         visibleComments, listState, animateComments, settings.collapseParent, navigationTopOffsetPx,
     )
     val translationTarget = translationTarget(settings.translation)
+    val translationService = LocalCommentTranslation.current
     val mode = settings.translation.mode
     if (translationTarget != null && mode == CommentTranslationMode.Automatic) {
-        TranslateVisibleComments(controller.translations, translationTarget, listState, animatedRows.rows, settings.collapseParent)
+        // Covered destinations stay composed. Don't send hidden or pre-restoration rows to a paid provider.
+        val canTranslate = if (translationService is CloudCommentTranslation) {
+            val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+            lifecycle == Lifecycle.State.RESUMED && !controller.initialScrollRestorationPending &&
+                (!controller.integratedWebView || controller.isSheetExpanded() || controller.sideBySideActive)
+        } else true
+        if (canTranslate) {
+            TranslateVisibleComments(controller.translations, translationTarget, listState, animatedRows.rows, settings.collapseParent)
+        }
     }
     val animateCommentPlacement = rememberCommentPlacementAnimation(visibleComments, animateComments)
     PrefetchCommentContent(
@@ -531,13 +544,15 @@ fun CommentsScreen(
                 val suppressRow = suppressed && !keepActionSourceVisible
                 val suppressedReferenceUrl =
                     controller.suppressedReferenceUrlForComment(item.comment.id)
-                val key = item.comment.translationKey(translationTarget?.takeUnless { mode == CommentTranslationMode.Details })
+                val key = item.comment.translationKey(translationTarget?.takeUnless { mode == CommentTranslationMode.Details }, translationService)
                 val translation = controller.translations[key]
                 CommentRow(
                     comment = item.comment,
                     translatedHtml = translation?.visibleHtml,
                     waitingForTranslation = key != null && settings.translation.waitingToShowTranslation(translation),
-                    translationNotice = translation?.notice.takeIf { mode == CommentTranslationMode.Button || translation?.loading == true },
+                    translationNotice = translation?.notice.takeIf {
+                        mode == CommentTranslationMode.Button || translation?.loading == true || translation?.retry == true
+                    },
                     translationEnabled = key != null,
                     headerAction = if (key != null) {
                         { TranslationButton(key, controller.translations) }

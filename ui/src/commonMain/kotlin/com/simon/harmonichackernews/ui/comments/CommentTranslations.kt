@@ -28,7 +28,8 @@ import androidx.compose.runtime.getValue
 import com.simon.harmonichackernews.platform.TranslationLanguages
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.simon.harmonichackernews.network.CloudCommentTranslation
 import com.simon.harmonichackernews.platform.CommentTranslationResult
 import com.simon.harmonichackernews.platform.CommentTranslationService
 import com.simon.harmonichackernews.presentation.PortableCommentItem
@@ -51,18 +53,21 @@ import com.simon.harmonichackernews.ui.common.HarmonicLoadingIndicator
 import com.simon.harmonichackernews.ui.common.HarmonicTooltip
 import com.simon.harmonichackernews.ui.theme.HarmonicTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 
-internal val LocalCommentTranslation = staticCompositionLocalOf<CommentTranslationService?> { null }
+internal val LocalCommentTranslation = compositionLocalOf<CommentTranslationService?> { null }
 
-internal data class TranslationKey(val id: Int, val html: String, val language: String)
+internal data class TranslationKey(
+    val id: Int, val html: String, val language: String, val model: CloudCommentTranslation.Model? = null,
+)
 
-internal fun PortableCommentItem.translationKey(language: String?): TranslationKey? {
+internal fun PortableCommentItem.translationKey(language: String?, service: CommentTranslationService? = null): TranslationKey? {
     val html = expandedAnchorText
     if (language == null || html.isNullOrBlank() || html in placeholders) return null
-    return TranslationKey(id, html, language)
+    return TranslationKey(id, html, language, (service as? CloudCommentTranslation)?.model)
 }
 
 private val placeholders = setOf("[deleted]", "[dead]", "[flagged]", "[delayed]")
@@ -116,13 +121,14 @@ internal class CommentTranslations {
 internal fun translationTarget(preferences: CommentTranslationPreferences): String? {
     val service = LocalCommentTranslation.current ?: return null
     if (!preferences.enabled) return null
+    if (service is CloudCommentTranslation) return service.language.code.takeIf { service.ready }
     val options = service.rememberLanguageOptions() ?: return null
     return preferences.language.takeIf { it in options.names } ?: options.defaultLanguage.takeIf { it in options.names }
 }
 
 @Composable
 internal fun CommentTranslationService.rememberLanguageOptions(): TranslationLanguages? {
-    val options by produceState<TranslationLanguages?>(null, this) { value = languageOptions() }
+    val options by key(this) { produceState<TranslationLanguages?>(null) { value = languageOptions() } }
     return options
 }
 
@@ -135,6 +141,7 @@ internal fun TranslateVisibleComments(
     collapseParent: Boolean,
 ) {
     val service = LocalCommentTranslation.current ?: return
+    val cloud = service is CloudCommentTranslation
     val nextSibling = remember(rows) { nextVisibleSiblings(rows) }
     LaunchedEffect(translations, list, rows, language, service, collapseParent) {
         // Keep working on the same comment while it has priority. A scroll past it cancels
@@ -154,14 +161,17 @@ internal fun TranslateVisibleComments(
                     if (sibling > index + 1) yield(sibling)
                 }
             }
-            (viewport + ahead.asSequence()).mapNotNull { index ->
-                rows.getOrNull(index)?.comment?.takeIf { it.expanded || !collapseParent }?.translationKey(language)
+            // Never bill for speculative prefetches, including off-screen siblings.
+            val candidates = if (cloud) visible.asSequence().map { it.index - 1 } else viewport + ahead.asSequence()
+            candidates.mapNotNull { index ->
+                rows.getOrNull(index)?.comment?.takeIf { it.expanded || !collapseParent }?.translationKey(language, service)
             }.firstOrNull { key ->
                 val state = translations[key]
                 state == null || (key == active && state.loading)
             }
         }.collectLatest { key ->
             active = key
+            if (cloud && key != null) delay(300)
             if (key != null && translations[key] == null) translations.toggle(key, service)
         }
     }
@@ -179,12 +189,13 @@ internal fun nextVisibleSiblings(rows: List<PortableVisibleComment>): IntArray {
 @Composable
 internal fun TranslationButton(key: TranslationKey, translations: CommentTranslations, inDialog: Boolean = false) {
     val service = LocalCommentTranslation.current ?: return
-    val scope = rememberCoroutineScope()
+    val scope = key(service, key) { rememberCoroutineScope() }
     val state = translations[key]
     val label = when {
         state?.loading == true -> "Translating comment"
         state?.visibleHtml != null -> "Show original comment"
         state?.notice != null -> state.notice
+        service is CloudCommentTranslation -> "Translate with ${service.model.provider.name}"
         service.requiresGoogleAttribution -> "Translate with Google"
         else -> "Translate comment"
     }

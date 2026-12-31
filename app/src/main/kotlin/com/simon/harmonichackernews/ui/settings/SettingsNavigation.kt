@@ -174,7 +174,8 @@ fun SettingsShell(
                     statusBarProtection = { color, height -> StatusBarProtection(color, height) },
                 )
                 SettingsSection.ClickedPosts -> ClickedPostsSettingsRoute(dependencies.settings, onBack, categorySettings)
-                SettingsSection.CommentTranslation -> CommentTranslationSettingsRoute(dependencies.settings, onBack)
+                SettingsSection.CommentTranslation -> CommentTranslationSettingsRoute(dependencies.settings, onBack,
+                    onAiFeatures = { onNavigate(SettingsSection.AiSummary, true) })
                 SettingsSection.UserAvatars -> UserAvatarSettingsRoute(dependencies.settings, onBack)
                 SettingsSection.ThreadDepth -> ThreadDepthIndicatorsSettingsRoute(
                     repository = dependencies.settings,

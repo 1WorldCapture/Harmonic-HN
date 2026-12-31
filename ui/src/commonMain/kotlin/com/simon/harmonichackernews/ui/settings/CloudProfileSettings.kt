@@ -36,7 +36,7 @@ internal fun CloudProfileSettings(repository: AiSummarySettingsRepository, state
         SettingRow("Summaries & Ask", "${state.summaryProvider.name} · ${state.requestModel.ifBlank { "Choose model" }}",
             Res.drawable.ic_hard_drive, onClick = { translation = false })
         SettingsDivider()
-        SettingRow("Article translation", "${state.translationProvider.name} · ${state.translationModel.ifBlank { "Choose model" }}",
+        SettingRow("Translation model", "${state.translationProvider.name} · ${state.translationModel.ifBlank { "Choose model" }}",
             Res.drawable.ic_translate, onClick = { translation = true })
         SettingsDivider()
         SettingRow("Translate to", state.targetLanguage.label, Res.drawable.ic_translate, onClick = { language = true })
