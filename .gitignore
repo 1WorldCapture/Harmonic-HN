@@ -1,6 +1,7 @@
 .gradle
 __pycache__/
 /local.properties
+/.amp/portals/
 
 # IntelliJ/Android Studio
 /.idea/*

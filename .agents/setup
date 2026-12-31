@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Java and Gradle use the account home, which can be on a larger disk than /tmp and $HOME.
+account_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+tools="$account_home/.local/share/harmonic"
+mkdir -p "$tools"
+scratch=$(mktemp -d "$tools/install.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+
+download() {
+    curl --compressed --fail --silent --show-error --location --retry 3 --max-time 180 "$1" -o "$scratch/$2"
+    echo "$3  $scratch/$2" | sha256sum --check
+}
+
+export JAVA_HOME="$tools/android-studio-2026.2.3.7/jbr"
+export ANDROID_HOME="$tools/sdk"
+echo "[$SECONDS s] Android Studio JBR 25"
+if [[ ! -x "$JAVA_HOME/bin/javac" ]]; then
+    download https://dl.google.com/dl/android/studio/ide-zips/2026.2.3.7/android-studio-rabbit3-patch1-linux.tar.gz studio.tar.gz \
+        f2f7667e61226e0550d41f3382cd3da68774464b99146d5daa2e744bfda9cad9
+    tar -xzf "$scratch/studio.tar.gz" -C "$scratch" android-studio/jbr
+    mv "$scratch/android-studio" "${JAVA_HOME%/jbr}"
+    rm "$scratch/studio.tar.gz"
+fi
+
+echo "[$SECONDS s] Android SDK and native build tools"
+manager="$ANDROID_HOME/cmdline-tools/24.0/bin/sdkmanager"
+if [[ ! -x "$manager" ]]; then
+    download https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip cli.zip \
+        c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
+    unzip -q "$scratch/cli.zip" -d "$scratch"
+    mkdir -p "$ANDROID_HOME/cmdline-tools"
+    mv "$scratch/cmdline-tools" "$ANDROID_HOME/cmdline-tools/24.0"
+fi
+missing=()
+for package in 'platforms;android-37.2' 'build-tools;36.0.0' 'build-tools;37.0.0' 'ndk;29.0.13113456' 'cmake;3.22.1' platform-tools; do
+    [[ -f "$ANDROID_HOME/${package//;/\/}/package.xml" ]] || missing+=("$package")
+done
+if (( ${#missing[@]} )); then
+    # sdkmanager closes stdin after the last license; only its exit code matters.
+    (yes || :) | "$manager" --sdk_root="$ANDROID_HOME" "${missing[@]}"
+fi
+
+# Persist settings for plain ./gradlew in new shells without modifying developer profiles.
+if ! grep -qs '^sdk.dir=' local.properties; then
+    printf '\nsdk.dir=%s\n' "$ANDROID_HOME" >> local.properties
+fi
+gradle_home=${GRADLE_USER_HOME:-$account_home/.gradle}
+mkdir -p "$gradle_home"
+if [[ ! -e "$gradle_home/gradle.properties" ]]; then
+    cat > "$gradle_home/gradle.properties" <<EOF
+org.gradle.java.home=$JAVA_HOME
+org.gradle.java.installations.paths=$JAVA_HOME
+org.gradle.workers.max=2
+org.gradle.parallel=false
+org.gradle.jvmargs=-Xmx4150m -XX:+UseSerialGC -XX:NewRatio=6 -XX:ActiveProcessorCount=2
+kotlin.compiler.execution.strategy=in-process
+EOF
+fi
+
+echo "[$SECONDS s] Reader-mode browser tests"
+if [[ ! -f "$tools/node_modules/playwright/package.json" ]] ||
+    [[ $(node -p "require('$tools/node_modules/playwright/package.json').version") != 1.66.1 ]]; then
+    npm install --prefix "$tools" --no-audit --no-fund --no-save playwright@1.66.1
+fi
+mkdir -p "$HOME/.node_modules"
+ln -sfn "$tools/node_modules/playwright" "$HOME/.node_modules/playwright"
+"$tools/node_modules/.bin/playwright" install chromium --only-shell
+
+echo "[$SECONDS s] Gradle wrapper and FOSS dependencies"
+./gradlew --no-daemon :app:verifyFossDependencies
+echo "[$SECONDS s] Harmonic build environment ready"
