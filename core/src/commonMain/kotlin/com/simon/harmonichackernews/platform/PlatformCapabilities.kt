@@ -16,6 +16,7 @@ interface CredentialStore {
 
 object CredentialIds {
     const val AI_SUMMARY_API_KEY = "ai_summary_api_key"
+    const val AI_PROVIDER_PREFIX = "ai_provider_"
     const val HACKER_NEWS_USERNAME = "hacker_news_username"
     const val HACKER_NEWS_PASSWORD = "hacker_news_password"
 }

@@ -35,7 +35,9 @@ internal class AndroidCredentialStore(
         CredentialIds.AI_SUMMARY_API_KEY -> aiCredentials.getApiKey()
         CredentialIds.HACKER_NEWS_USERNAME -> currentAccount()?.username
         CredentialIds.HACKER_NEWS_PASSWORD -> currentAccount()?.password
-        else -> null
+        else -> if (id.startsWith(CredentialIds.AI_PROVIDER_PREFIX)) {
+            aiCredentials.provider(id).read()?.decodeToString()
+        } else null
     }
 
     override fun write(id: String, value: String): Boolean =
@@ -43,14 +45,15 @@ internal class AndroidCredentialStore(
             CredentialIds.AI_SUMMARY_API_KEY -> aiCredentials.setApiKey(value)
             // Account mutations must use the suspend, atomically published account repository.
             CredentialIds.HACKER_NEWS_USERNAME, CredentialIds.HACKER_NEWS_PASSWORD -> false
-            else -> false
+            else -> id.startsWith(CredentialIds.AI_PROVIDER_PREFIX) &&
+                aiCredentials.provider(id).write(value.encodeToByteArray())
         }
 
     override fun remove(id: String): Boolean =
         when (id) {
             CredentialIds.AI_SUMMARY_API_KEY -> aiCredentials.clearApiKey()
             CredentialIds.HACKER_NEWS_USERNAME, CredentialIds.HACKER_NEWS_PASSWORD -> false
-            else -> false
+            else -> id.startsWith(CredentialIds.AI_PROVIDER_PREFIX) && aiCredentials.provider(id).clear()
         }
 }
 

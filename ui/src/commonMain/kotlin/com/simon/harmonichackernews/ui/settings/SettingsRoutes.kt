@@ -97,6 +97,7 @@ fun DataSettingsRoute(
 @Composable
 fun AiSummarySettingsRoute(
     repository: AiSummarySettingsRepository,
+    articleTranslationSupported: Boolean = false,
     modelDefaults: AiModelDefaultsUseCase,
     localSummarizationSupported: Boolean,
     localAvailabilityResolved: Boolean,
@@ -146,8 +147,8 @@ fun AiSummarySettingsRoute(
         }
     }
 
-    val configurationComplete =
-        persistedSettings.configurationComplete(localConfigurationReady)
+    val configurationComplete = persistedSettings.configurationComplete(localConfigurationReady) ||
+        (articleTranslationSupported && persistedSettings.translationConfigured)
     val configurationResolved = when (persistedSettings.mode) {
         AiSummaryMode.LOCAL -> localAvailabilityResolved
         AiSummaryMode.CLOUD -> persistedSettings.credentialsLoaded
@@ -155,7 +156,7 @@ fun AiSummarySettingsRoute(
     // Preserve the explicitly selected state while secure credentials or local capabilities load.
     // An unresolved dependency must never look like a persisted user choice to turn summaries off.
     val enabled = if (configurationResolved) {
-        persistedSettings.enabled(localConfigurationReady)
+        configurationComplete && persistedSettings.explicitlyEnabled != false
     } else {
         persistedSettings.explicitlyEnabled == true
     }
@@ -166,7 +167,7 @@ fun AiSummarySettingsRoute(
         localConfigurationReady,
         persistedSettings.credentialsLoaded,
     ) {
-        if (configurationResolved) {
+        if (configurationResolved && !configurationComplete) {
             repository.disableIfConfigurationIncomplete(
                 localConfigurationReady = localConfigurationReady,
                 configurationResolved = true,
@@ -222,6 +223,9 @@ fun AiSummarySettingsRoute(
         onShowAdditionalInfoChanged = repository::setShowAdditionalInfo,
         onDialogRequested = { dialog = it },
         localModelsContent = localModelsContent,
+        cloudProfilesContent = if (articleTranslationSupported) {
+            { CloudProfileSettings(repository, persistedSettings) }
+        } else null,
         onArticleCategoriesRequested = onArticleCategoriesRequested,
     )
     dialog?.takeIf {

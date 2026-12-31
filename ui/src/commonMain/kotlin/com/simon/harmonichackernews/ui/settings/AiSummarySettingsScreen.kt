@@ -53,6 +53,7 @@ fun AiSummarySettingsScreen(
     onShowAdditionalInfoChanged: (Boolean) -> Unit,
     onDialogRequested: (AiSummarySettingsDialog) -> Unit,
     localModelsContent: @Composable () -> Unit,
+    cloudProfilesContent: (@Composable () -> Unit)? = null,
     onArticleCategoriesRequested: (() -> Unit)? = null,
 ) {
     SettingsPage(
@@ -111,6 +112,8 @@ fun AiSummarySettingsScreen(
                                 SettingsDivider()
                                 localModelsContent()
                             }
+                        } else if (cloudProfilesContent != null) {
+                            Column { SettingsDivider(); cloudProfilesContent() }
                         } else {
                             CloudAiModelSettingsContent(
                                 state = state,
@@ -119,6 +122,8 @@ fun AiSummarySettingsScreen(
                             )
                         }
                     }
+                } else if (cloudProfilesContent != null) {
+                    cloudProfilesContent()
                 } else {
                     CloudAiModelSettingsContent(
                         state = state,

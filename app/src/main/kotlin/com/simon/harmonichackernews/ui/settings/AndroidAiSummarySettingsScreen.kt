@@ -55,6 +55,7 @@ fun AndroidAiSummarySettingsScreen(
 
     AiSummarySettingsRoute(
         repository = repository,
+        articleTranslationSupported = true,
         modelDefaults = appComposition.aiModelDefaults,
         localSummarizationSupported = availabilityState.supported,
         localUnavailableReason = if (!android.os.Process.is64Bit())

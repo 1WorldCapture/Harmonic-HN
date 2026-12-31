@@ -17,12 +17,21 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlin.uuid.Uuid
 
 object AiSummaryPreferenceKeys {
     const val ENABLED = "pref_ai_summary_enabled"
     const val MODE = "pref_ai_summary_mode"
     const val BASE_URL = "pref_ai_summary_base_url"
     const val MODEL = "pref_ai_summary_model"
+    const val PROVIDERS = "pref_ai_providers"
+    const val SUMMARY_PROVIDER = "pref_ai_summary_provider"
+    const val TRANSLATION_PROVIDER = "pref_ai_translation_provider"
+    const val TRANSLATION_MODEL = "pref_ai_translation_model"
+    const val TARGET_LANGUAGE = "pref_ai_article_target_language"
+    const val AUTO_TRANSLATE = "pref_ai_auto_translate_article"
     const val DISCUSSION_SYSTEM_PROMPT = "pref_ai_discussion_system_prompt"
     const val SYSTEM_PROMPT = "pref_ai_summary_system_prompt"
     const val STREAM_RESPONSES = "pref_ai_summary_stream_responses"
@@ -54,12 +63,31 @@ enum class AiSummaryMode(val storedValue: String) {
 
 enum class AiSummaryTextSetting { API_KEY, SYSTEM_PROMPT, DISCUSSION_SYSTEM_PROMPT }
 
+@Serializable
+data class CloudProvider(val id: String, val name: String, val baseUrl: String, val anthropic: Boolean) {
+    internal val credentialId get() = if (id == "default") CredentialIds.AI_SUMMARY_API_KEY
+        else CredentialIds.AI_PROVIDER_PREFIX + id
+}
+
+enum class ArticleLanguage(val label: String, val code: String) {
+    SIMPLIFIED_CHINESE("简体中文", "zh-Hans"), TRADITIONAL_CHINESE("繁體中文", "zh-Hant"),
+    ENGLISH("English", "en"), JAPANESE("日本語", "ja"), KOREAN("한국어", "ko"),
+    FRENCH("Français", "fr"), GERMAN("Deutsch", "de"), SPANISH("Español", "es"),
+    PORTUGUESE("Português", "pt"), ITALIAN("Italiano", "it"), RUSSIAN("Русский", "ru"),
+}
+
 data class AiSummarySettingsSnapshot(
     val explicitlyEnabled: Boolean?,
     val mode: AiSummaryMode,
-    val baseUrl: String,
+    val providers: List<CloudProvider>,
+    val summaryProvider: CloudProvider,
     val apiKey: String,
     val model: String,
+    val translationProvider: CloudProvider,
+    val translationModel: String,
+    val translationApiKey: String,
+    val targetLanguage: ArticleLanguage,
+    val autoTranslate: Boolean,
     val systemPrompt: String,
     val discussionSystemPrompt: String,
     val streamResponses: Boolean,
@@ -69,11 +97,16 @@ data class AiSummarySettingsSnapshot(
     val showAdditionalInfo: Boolean,
     val credentialsLoaded: Boolean = true,
 ) {
+    val baseUrl get() = summaryProvider.baseUrl
     val requestModel: String get() = AiSummaryProviders.getModelForRequest(baseUrl, model)
 
     val cloudConfigurationComplete: Boolean
         get() = baseUrl.isNotBlank() && apiKey.isNotBlank() && model.isNotBlank() &&
             systemPrompt.isNotBlank()
+
+    val translationConfigured: Boolean
+        get() = mode == AiSummaryMode.CLOUD && translationProvider.baseUrl.isNotBlank() &&
+            translationApiKey.isNotBlank() && translationModel.isNotBlank()
 
     fun configurationComplete(localConfigurationReady: Boolean): Boolean =
         if (mode == AiSummaryMode.LOCAL) localConfigurationReady else cloudConfigurationComplete
@@ -101,7 +134,18 @@ class AiSummarySettingsRepository(
     val cloudAiSupported: Boolean = true,
 ) {
     private val credentialMutex = Mutex()
-    private val apiKeyState = MutableStateFlow<String?>(if (cloudAiSupported) null else "")
+    private val apiKeyState = MutableStateFlow<Map<String, String>?>(if (cloudAiSupported) null else emptyMap())
+
+    // v3.2.13's single endpoint is the first profile. Keep its existing Keystore slot, even
+    // after adding other profiles. Never copy a secret into ordinary preferences or exports.
+    private fun providers(): List<CloudProvider> {
+        store.getString(AiSummaryPreferenceKeys.PROVIDERS)?.let { encoded ->
+            return Json.decodeFromString<List<CloudProvider>>(encoded)
+        }
+        val url = store.getString(AiSummaryPreferenceKeys.BASE_URL) ?: AiSummaryProviders.defaultBaseUrl
+        val name = AiSummaryProviders.getProviderForBaseUrl(url)?.label ?: "Custom"
+        return listOf(CloudProvider("default", name, url, AiSummaryProviders.isAnthropicBaseUrl(url)))
+    }
 
     /** Host restrictions also apply to restored settings, before any UI is opened. */
     val mode: AiSummaryMode
@@ -116,43 +160,116 @@ class AiSummarySettingsRepository(
         .map { mode }
         .distinctUntilChanged()
 
-    fun snapshot(): AiSummarySettingsSnapshot = AiSummarySettingsSnapshot(
-        explicitlyEnabled = if (store.contains(AiSummaryPreferenceKeys.ENABLED)) {
-            store.getBoolean(AiSummaryPreferenceKeys.ENABLED, false)
-        } else {
-            null
-        },
-        mode = mode,
-        baseUrl = store.getString(
-            AiSummaryPreferenceKeys.BASE_URL,
-            AiSummaryProviders.defaultBaseUrl,
-        ) ?: AiSummaryProviders.defaultBaseUrl,
-        apiKey = apiKeyState.value.orEmpty(),
-        model = store.getString(AiSummaryPreferenceKeys.MODEL, "").orEmpty(),
-        systemPrompt = store.getString(
-            AiSummaryPreferenceKeys.SYSTEM_PROMPT,
-            CloudSummaryDefaults.SYSTEM_PROMPT,
-        ) ?: CloudSummaryDefaults.SYSTEM_PROMPT,
-        discussionSystemPrompt = store.getString(AiSummaryPreferenceKeys.DISCUSSION_SYSTEM_PROMPT)
-            ?.takeIf(String::isNotBlank) ?: CloudSummaryDefaults.DISCUSSION_SYSTEM_PROMPT,
-        streamResponses = store.getBoolean(AiSummaryPreferenceKeys.STREAM_RESPONSES, true),
-        autoSummarizeArticles = store.getBoolean(
-            AiSummaryPreferenceKeys.AUTO_SUMMARIZE_ARTICLES,
-            false,
-        ),
-        geminiNanoSummaryMode = GeminiNanoSummaryMode.fromStored(
-            store.getString(AiSummaryPreferenceKeys.GEMINI_NANO_SUMMARY_MODE),
-        ),
-        enableBoldFormatting = store.getBoolean(
-            AiSummaryPreferenceKeys.ENABLE_BOLD_FORMATTING,
-            true,
-        ),
-        showAdditionalInfo = store.getBoolean(
-            AiSummaryPreferenceKeys.SHOW_ADDITIONAL_INFO,
-            false,
-        ),
-        credentialsLoaded = apiKeyState.value != null,
-    )
+    fun snapshot(): AiSummarySettingsSnapshot {
+        val profiles = providers()
+        val summaryId = store.getString(AiSummaryPreferenceKeys.SUMMARY_PROVIDER)
+        val translationId = store.getString(AiSummaryPreferenceKeys.TRANSLATION_PROVIDER)
+        val targetCode = store.getString(AiSummaryPreferenceKeys.TARGET_LANGUAGE)
+        val summary = profiles.find { it.id == summaryId } ?: profiles.first()
+        val translation = profiles.find { it.id == translationId } ?: summary
+        val model = store.getString(AiSummaryPreferenceKeys.MODEL).orEmpty()
+        val keys = apiKeyState.value
+        return AiSummarySettingsSnapshot(
+            providers = profiles,
+            summaryProvider = summary,
+            apiKey = keys?.get(summary.id).orEmpty(),
+            model = model,
+            translationProvider = translation,
+            translationModel = store.getString(AiSummaryPreferenceKeys.TRANSLATION_MODEL) ?: model,
+            translationApiKey = keys?.get(translation.id).orEmpty(),
+            targetLanguage = ArticleLanguage.entries.find { it.code == targetCode } ?: ArticleLanguage.SIMPLIFIED_CHINESE,
+            autoTranslate = store.getBoolean(AiSummaryPreferenceKeys.AUTO_TRANSLATE, true),
+            explicitlyEnabled = if (store.contains(AiSummaryPreferenceKeys.ENABLED)) {
+                store.getBoolean(AiSummaryPreferenceKeys.ENABLED, false)
+            } else null,
+            mode = mode,
+            systemPrompt = store.getString(AiSummaryPreferenceKeys.SYSTEM_PROMPT) ?: CloudSummaryDefaults.SYSTEM_PROMPT,
+            discussionSystemPrompt = store.getString(AiSummaryPreferenceKeys.DISCUSSION_SYSTEM_PROMPT)
+                ?.takeIf(String::isNotBlank) ?: CloudSummaryDefaults.DISCUSSION_SYSTEM_PROMPT,
+            streamResponses = store.getBoolean(AiSummaryPreferenceKeys.STREAM_RESPONSES, true),
+            autoSummarizeArticles = store.getBoolean(AiSummaryPreferenceKeys.AUTO_SUMMARIZE_ARTICLES, false),
+            geminiNanoSummaryMode = GeminiNanoSummaryMode.fromStored(
+                store.getString(AiSummaryPreferenceKeys.GEMINI_NANO_SUMMARY_MODE),
+            ),
+            enableBoldFormatting = store.getBoolean(AiSummaryPreferenceKeys.ENABLE_BOLD_FORMATTING, true),
+            showAdditionalInfo = store.getBoolean(AiSummaryPreferenceKeys.SHOW_ADDITIONAL_INFO, false),
+            credentialsLoaded = keys != null,
+        )
+    }
+
+    fun setAutoTranslate(value: Boolean) = store.putBoolean(AiSummaryPreferenceKeys.AUTO_TRANSLATE, value)
+    fun setTargetLanguage(value: ArticleLanguage) = store.putString(AiSummaryPreferenceKeys.TARGET_LANGUAGE, value.code)
+
+    fun selectModel(provider: CloudProvider, model: String, translation: Boolean) {
+        val current = snapshot()
+        if (provider !in current.providers || model.isBlank()) return
+        store.update {
+            if (translation) {
+                putString(AiSummaryPreferenceKeys.TRANSLATION_PROVIDER, provider.id)
+                putString(AiSummaryPreferenceKeys.TRANSLATION_MODEL, model)
+            } else {
+                // Pin the migrated translation choice before changing the summary assignment.
+                if (current.translationModel.isNotBlank() && current.translationApiKey.isNotBlank()) {
+                    putString(AiSummaryPreferenceKeys.TRANSLATION_PROVIDER, current.translationProvider.id)
+                    putString(AiSummaryPreferenceKeys.TRANSLATION_MODEL, current.translationModel)
+                }
+                putString(AiSummaryPreferenceKeys.SUMMARY_PROVIDER, provider.id)
+                putString(AiSummaryPreferenceKeys.MODEL, model)
+            }
+        }
+    }
+
+    suspend fun saveProvider(existing: CloudProvider?, name: String, url: String, anthropic: Boolean, key: String): Boolean {
+        check(cloudAiSupported)
+        ensureApiKeyLoaded()
+        return withContext(credentialDispatcher) {
+            credentialMutex.withLock {
+                val current = snapshot()
+                val profiles = current.providers
+                if (existing != null && existing !in profiles) return@withLock false
+                // Never pair a previous host's key with a changed URL, even across a process
+                // death between writing the credential and publishing the updated preferences.
+                val id = existing?.takeIf { it.baseUrl == url }?.id ?: Uuid.random().toString()
+                val profile = CloudProvider(id, name, url, anthropic)
+                val keys = apiKeyState.value.orEmpty()
+                if (key.isNotBlank()) {
+                    if (!credentials.write(profile.credentialId, key)) return@withLock false
+                } else if (existing?.baseUrl != url || keys[profile.id].isNullOrBlank()) return@withLock false
+                val updated = if (existing == null) profiles + profile else profiles.map { if (it == existing) profile else it }
+                if (key.isNotBlank()) apiKeyState.value = keys + (profile.id to key)
+                store.update {
+                    putString(AiSummaryPreferenceKeys.PROVIDERS, Json.encodeToString(updated))
+                    if (existing != null && existing.id != id) {
+                        if (existing == current.summaryProvider) {
+                            putString(AiSummaryPreferenceKeys.SUMMARY_PROVIDER, id)
+                            remove(AiSummaryPreferenceKeys.MODEL)
+                        }
+                        if (existing == current.translationProvider) {
+                            putString(AiSummaryPreferenceKeys.TRANSLATION_PROVIDER, id)
+                            if (existing == current.summaryProvider) remove(AiSummaryPreferenceKeys.TRANSLATION_MODEL)
+                            else putString(AiSummaryPreferenceKeys.TRANSLATION_MODEL, "")
+                        }
+                    }
+                }
+                if (existing != null && existing.id != id) {
+                    apiKeyState.value = apiKeyState.value.orEmpty() - existing.id
+                    credentials.remove(existing.credentialId)
+                }
+                true
+            }
+        }
+    }
+
+    suspend fun removeProvider(provider: CloudProvider): Boolean = withContext(credentialDispatcher) {
+        credentialMutex.withLock {
+            val current = snapshot()
+            if (provider == current.summaryProvider || provider == current.translationProvider ||
+                !credentials.remove(provider.credentialId)) return@withLock false
+            store.putString(AiSummaryPreferenceKeys.PROVIDERS, Json.encodeToString(current.providers - provider))
+            apiKeyState.value = apiKeyState.value?.minus(provider.id)
+            true
+        }
+    }
 
     val updates: Flow<AiSummarySettingsSnapshot> = merge(
         changes,
@@ -233,7 +350,7 @@ class AiSummarySettingsRepository(
         AiSummaryTextSetting.API_KEY -> withContext(credentialDispatcher) {
             credentialMutex.withLock {
                 credentials.write(CredentialIds.AI_SUMMARY_API_KEY, value).also { saved ->
-                    if (saved) apiKeyState.value = value
+                    if (saved) apiKeyState.value = apiKeyState.value.orEmpty() + ("default" to value)
                 }
             }
         }
@@ -286,9 +403,9 @@ class AiSummarySettingsRepository(
 
     suspend fun clearApiKey(): Boolean = withContext(credentialDispatcher) {
         credentialMutex.withLock {
-            credentials.remove(CredentialIds.AI_SUMMARY_API_KEY).also { removed ->
-                if (removed) apiKeyState.value = ""
-            }
+            val removed = providers().map { credentials.remove(it.credentialId) }.all { it }
+            apiKeyState.value = emptyMap()
+            removed
         }
     }
 
@@ -299,19 +416,20 @@ class AiSummarySettingsRepository(
             baseUrl = current.baseUrl,
             apiKey = current.apiKey,
             model = current.model,
+            anthropic = current.summaryProvider.anthropic,
             systemPrompt = current.systemPrompt,
             streamResponses = current.streamResponses,
         )
     }
 
     private suspend fun ensureApiKeyLoaded(): String {
-        apiKeyState.value?.let { return it }
-        return withContext(credentialDispatcher) {
+        if (apiKeyState.value == null) withContext(credentialDispatcher) {
             credentialMutex.withLock {
-                apiKeyState.value ?: runCatching {
-                    credentials.read(CredentialIds.AI_SUMMARY_API_KEY)
-                }.getOrNull().orEmpty().also { apiKeyState.value = it }
+                if (apiKeyState.value == null) apiKeyState.value = providers().associate { provider ->
+                    provider.id to runCatching { credentials.read(provider.credentialId) }.getOrNull().orEmpty()
+                }
             }
         }
+        return apiKeyState.value?.get("default").orEmpty()
     }
 }

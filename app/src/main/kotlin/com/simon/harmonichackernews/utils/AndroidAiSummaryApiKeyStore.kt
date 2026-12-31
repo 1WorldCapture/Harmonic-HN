@@ -24,6 +24,11 @@ class AndroidAiSummaryApiKeyStore(context: Context) {
         )
     }
 
+    // Additional providers share the backup-excluded vault, with independent authenticated records.
+    internal fun provider(id: String) = AndroidKeystoreSecretStore(
+        appContext, KEYSTORE_VAULT_NAME, id, KEYSTORE_VAULT_KEY_ALIAS,
+    )
+
     @Synchronized
     fun getApiKey(): String {
         cachedApiKey?.let { return it }

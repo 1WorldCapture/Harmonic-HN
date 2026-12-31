@@ -32,6 +32,7 @@ data class CloudSummaryConfig(
     val systemPrompt: String = CloudSummaryDefaults.SYSTEM_PROMPT,
     val streamResponses: Boolean = true,
     val inputCharacterLimit: Int = 15_000,
+    val anthropic: Boolean = AiSummaryProviders.isAnthropicBaseUrl(baseUrl),
 )
 
 sealed interface CloudSummaryEvent {
@@ -112,7 +113,7 @@ class KtorCloudSummaryRepository(
         endpointAccess.ensureAccess(config.baseUrl)
         send(CloudSummaryEvent.DebugInfo("$model · load —"))
 
-        val anthropic = AiSummaryProviders.isAnthropicBaseUrl(config.baseUrl)
+        val anthropic = config.anthropic
         val payload = buildPayload(
             anthropic = anthropic,
             model = model,

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import com.simon.harmonichackernews.network.AiSummaryProviders
 import com.simon.harmonichackernews.settings.AiSummaryTextSetting
+import com.simon.harmonichackernews.settings.CloudProvider
 import com.simon.harmonichackernews.ui.LocalHarmonicUiDependencies
 
 /** Shared settings-aware host for AI text preferences, including secure-save errors. */
@@ -70,16 +71,26 @@ fun AiSummaryBaseUrlDialog(onDismiss: () -> Unit) {
 @Composable
 fun AiModelSelectorRoute(
     onDismiss: () -> Unit,
+    profile: CloudProvider? = null,
+    translation: Boolean = false,
 ) {
     val app = LocalHarmonicUiDependencies.current
     val repository = app.aiSummarySettings
-    val baseUrl = repository.snapshot().baseUrl
+    val current = repository.snapshot()
+    val baseUrl = profile?.baseUrl ?: current.baseUrl
     AiModelSelectorDialog(
-        initialModel = repository.modelForPicker(),
+        initialModel = when {
+            translation && profile == current.translationProvider -> current.translationModel
+            profile == null || profile == current.summaryProvider -> current.requestModel
+            else -> ""
+        },
         provider = AiSummaryProviders.getProviderForBaseUrl(baseUrl),
         deepSeekCatalog = AiSummaryProviders.usesDeepSeekCatalogIds(baseUrl),
         catalogRepository = app.network.aiModelCatalogRepository,
-        onSave = repository::setModelForCurrentProvider,
+        onSave = { model ->
+            if (profile == null) repository.setModelForCurrentProvider(model)
+            else repository.selectModel(profile, AiSummaryProviders.getModelForRequest(baseUrl, model), translation)
+        },
         onDismiss = onDismiss,
         providerIcon = { providerSlug ->
             AiModelProviderIcon(

@@ -192,8 +192,8 @@ class SettingsResetUseCase(
     private val aiSummarySettings: AiSummarySettingsRepository,
 ) {
     suspend fun execute() {
-        defaultSettings.clear()
         aiSummarySettings.clearApiKey()
+        defaultSettings.clear()
         globalSettings.remove(NighttimeScheduleKeys.FROM_HOUR)
         globalSettings.remove(NighttimeScheduleKeys.FROM_MINUTE)
         globalSettings.remove(NighttimeScheduleKeys.TO_HOUR)

@@ -17,6 +17,65 @@ import kotlinx.coroutines.test.runTest
 
 class AiSummarySettingsRepositoryTest {
     @Test
+    fun legacyProfileDefaultsToBothUsesAndAssignmentsRemainIndependentAfterRestart() = runTest {
+        val store = TestKeyValueStore(mapOf(
+            AiSummaryPreferenceKeys.BASE_URL to AiSummaryProviders.ANTHROPIC.baseUrl,
+            AiSummaryPreferenceKeys.MODEL to "old-model",
+        ))
+        val credentials = TestCredentialStore(mapOf(CredentialIds.AI_SUMMARY_API_KEY to "original-key"))
+        fun reopen() = AiSummarySettingsRepository(store, credentials, emptyFlow())
+        val repository = reopen()
+        val original = repository.awaitSnapshot()
+        assertTrue(original.summaryProvider.anthropic)
+        assertEquals(original.providers.single(), original.translationProvider)
+        assertEquals("original-key", original.translationApiKey)
+        assertEquals("old-model", original.translationModel)
+        assertTrue(original.autoTranslate)
+        assertEquals(ArticleLanguage.SIMPLIFIED_CHINESE, original.targetLanguage)
+        assertTrue(repository.saveProvider(null, "Gateway", "https://gateway.test/v1", false, "second-key"))
+        assertFalse(store.getString(AiSummaryPreferenceKeys.PROVIDERS)!!.contains("second-key"))
+        val second = repository.snapshot().providers.last()
+        repository.selectModel(second, "large", translation = false)
+        val changed = reopen().awaitSnapshot()
+        assertEquals("old-model", changed.translationModel)
+        assertEquals("original-key", changed.translationApiKey)
+        assertEquals("second-key", changed.apiKey)
+        assertEquals("large", changed.model)
+        assertFalse(repository.removeProvider(original.summaryProvider))
+        repository.selectModel(second, "cheap", translation = true)
+        repository.setTargetLanguage(ArticleLanguage.JAPANESE)
+        repository.setAutoTranslate(false)
+        assertTrue(repository.removeProvider(original.summaryProvider))
+        assertNull(credentials.read(CredentialIds.AI_SUMMARY_API_KEY))
+        val final = reopen().awaitSnapshot()
+        assertEquals("cheap", final.translationModel)
+        assertEquals("large", final.model)
+        assertEquals("second-key", final.translationApiKey)
+        assertFalse(final.autoTranslate)
+        assertEquals(ArticleLanguage.JAPANESE, final.targetLanguage)
+    }
+
+    @Test
+    fun changingAnEndpointRequiresANewKeyAndResetsOnlyItsModel() = runTest {
+        val store = TestKeyValueStore(mapOf(AiSummaryPreferenceKeys.MODEL to "old-model"))
+        val credentials = TestCredentialStore(mapOf(CredentialIds.AI_SUMMARY_API_KEY to "original-key"))
+        val repository = AiSummarySettingsRepository(store, credentials, emptyFlow())
+        val original = repository.awaitSnapshot().summaryProvider
+        assertTrue(repository.saveProvider(null, "Other", "https://other.test", false, "other-key"))
+        repository.selectModel(repository.snapshot().providers.last(), "small", translation = true)
+        assertFalse(repository.saveProvider(original, "New", "https://new.test", true, ""))
+        assertEquals(original.baseUrl, repository.cloudConfig().baseUrl)
+        assertTrue(repository.saveProvider(original, "New", "https://new.test", true, "new-key"))
+        val changed = AiSummarySettingsRepository(store, credentials, emptyFlow()).awaitSnapshot()
+        assertEquals("new-key", changed.apiKey)
+        assertEquals("", changed.model)
+        assertTrue(changed.summaryProvider.anthropic)
+        assertNull(credentials.read(CredentialIds.AI_SUMMARY_API_KEY))
+        assertEquals("other-key", changed.translationApiKey)
+        assertEquals("small", changed.translationModel)
+    }
+
+    @Test
     fun customModelIdsRoundTripThroughPickerAndCloudConfiguration() = runTest {
         for (url in listOf("https://api.groq.com/openai/v1", "https://api.deepseek.com/v1")) {
             val legacyId = "deepseek/deepseek-v4-pro"
