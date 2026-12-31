@@ -91,6 +91,7 @@ class NetworkGraph internal constructor(
     val cloudSummaryRepository: CloudSummaryRepository =
         KtorCloudSummaryRepository(httpClient, userAgent, endpointAccess = cloudEndpointAccess)
     val summaryUseCase: SummaryUseCase = SummaryUseCase(cloudSummaryRepository)
+    val articleTranslator = ArticleTranslator(summaryUseCase)
     val aiModelCatalogRepository: AiModelCatalogRepository =
         KtorAiModelCatalogRepository(httpClient)
     val openRouterProviderIconRepository: OpenRouterProviderIconRepository =

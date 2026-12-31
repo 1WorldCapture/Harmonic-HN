@@ -62,6 +62,7 @@ import com.simon.harmonichackernews.presentation.WebContentDriver
 import com.simon.harmonichackernews.presentation.WebContentDriverState
 import com.simon.harmonichackernews.presentation.WebContentTiming
 import com.simon.harmonichackernews.network.PdfDownloadService
+import com.simon.harmonichackernews.network.RenderedArticle
 import com.simon.harmonichackernews.resources.Res
 import com.simon.harmonichackernews.settings.AndroidSettingsResources
 import com.simon.harmonichackernews.settings.ReadingPreferences
@@ -108,6 +109,8 @@ internal class AndroidCommentsWebViewController(
 
     internal interface Callbacks {
         fun onWebViewInitialized() = Unit
+
+        fun onArticleChanged() = Unit
 
         fun onPdfPageChanged() = Unit
 
@@ -278,7 +281,7 @@ internal class AndroidCommentsWebViewController(
             webViewContainer?.visibility = if (pageVisible) View.VISIBLE else View.INVISIBLE
         }
         val view = webView ?: return
-        val pause = !hostStarted || (!pageVisible && !fullscreenVisible && pendingSummaryCallback == null)
+        val pause = !hostStarted || (!pageVisible && !fullscreenVisible && pendingSummaryCallback == null && !readingArticle)
         if (webViewPaused == pause) return
         webViewPaused = pause
         // pauseTimers() is process-wide and would also suspend other visible browser panes.
@@ -309,6 +312,36 @@ internal class AndroidCommentsWebViewController(
 
     fun getLoadedPageText(callback: PageTextCallback) {
         webContentController.readPageText(callback::onResult)
+    }
+
+    fun articleUrl(): String? = displayedWebUrl()?.takeIf {
+        !showingErrorPage && !isPdfPage && WebContentPagePolicy.isReaderEligible(it, WEB_CONTENT_URLS)
+    }
+
+    private var readingArticle = false
+
+    suspend fun renderedArticle(): RenderedArticle? {
+        val view = webView ?: return null
+        val generation = webContentLoad.state.generation
+        val url = articleUrl() ?: return null
+        val script = readerModeResources.script(view.context) ?: return null
+        fun current() = isCurrentWebViewCallback(view) && generation == webContentLoad.state.generation && articleUrl() == url
+        if (!current()) return null
+        readingArticle = true
+        updateWebViewVisibility()
+        val result = try {
+            kotlinx.coroutines.withTimeoutOrNull(8000) {
+                kotlinx.coroutines.suspendCancellableCoroutine<String?> { continuation ->
+                    view.evaluateJavascript("$script\nHarmonicReaderMode.translationArticle();") { value ->
+                        if (continuation.isActive) continuation.resumeWith(Result.success(value))
+                    }
+                }
+            }
+        } finally {
+            readingArticle = false
+            updateWebViewVisibility()
+        }
+        return withContext(Dispatchers.Default) { RenderedArticle.decode(result) }.takeIf { current() }
     }
 
     fun canGoBack(): Boolean = webContentDriver.currentState().canGoBack
@@ -810,6 +843,7 @@ internal class AndroidCommentsWebViewController(
         cancelCachedArticleLoad()
         cancelPdfDownload()
 
+        callbacks.onArticleChanged()
         isPdfPage = isKnownPdfPage(url, story)
 
         if (!isPdfViewerUrl(url)) {

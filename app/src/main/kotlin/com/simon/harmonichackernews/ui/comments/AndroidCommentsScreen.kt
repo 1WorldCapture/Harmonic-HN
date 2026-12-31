@@ -6,6 +6,8 @@ import androidx.compose.animation.core.tween
 import com.simon.harmonichackernews.ui.theme.HarmonicTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -23,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -33,6 +36,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.rememberNestedScrollInteropConnection
@@ -95,6 +100,7 @@ internal fun CommentsScaffold(
         confirmValueChange = { value -> value == SheetValue.Expanded || !modalBlockingSheet.value },
     )
     val scaffoldState = rememberBottomSheetScaffoldState(bottomSheetState = sheetState)
+    val pulledUp = remember(sheetState) { mutableStateOf(false) }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fullHeight = maxHeight
@@ -127,6 +133,7 @@ internal fun CommentsScaffold(
 
         LaunchedEffect(controller.sheetRequest) {
             val request = controller.sheetRequest ?: return@LaunchedEffect
+            pulledUp.value = false
             if (request.expanded && horizontalBack && controller.committedSheetBackProgress > 0f) {
                 snapshotFlow { portal.horizontalProgress.value }.first { it >= 1f }
             }
@@ -147,10 +154,16 @@ internal fun CommentsScaffold(
         }
 
         LaunchedEffect(sheetState) {
+            var wasCollapsed = false
             snapshotFlow { sheetState.currentValue }
                 .distinctUntilChanged()
                 .collect { value ->
                     controller.listener.onSheetSettled(value == SheetValue.Expanded)
+                    if (wasCollapsed && value == SheetValue.Expanded && controller.integratedWebView) {
+                        controller.articleTranslation?.open(dragged = pulledUp.value)
+                    }
+                    wasCollapsed = value == SheetValue.PartiallyExpanded
+                    pulledUp.value = false
                 }
         }
 
@@ -192,7 +205,23 @@ internal fun CommentsScaffold(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(fullHeight),
+                        .height(fullHeight)
+                        // Observe only the sheet, never intercept touches meant for the WebView.
+                        .pointerInput(sheetState) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                pulledUp.value = false
+                                if (sheetState.currentValue == SheetValue.PartiallyExpanded) {
+                                    var distance = 0f
+                                    do {
+                                        val change = awaitPointerEvent(PointerEventPass.Initial).changes
+                                            .firstOrNull { it.id == down.id } ?: break
+                                        distance += change.previousPosition.y - change.position.y
+                                        if (distance > viewConfiguration.touchSlop) pulledUp.value = true
+                                    } while (change.pressed)
+                                }
+                            }
+                        },
                 ) {
                     if ((controller.sideBySideActive || portal?.horizontalBack == true) &&
                         portal != null && retainedContent != null

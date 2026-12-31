@@ -33,6 +33,7 @@ import com.simon.harmonichackernews.navigation.toStory
 import com.simon.harmonichackernews.platform.ExternalLinkRequest
 import com.simon.harmonichackernews.platform.CommentsPlatformDependencies
 import com.simon.harmonichackernews.presentation.ActionFailurePresentation
+import com.simon.harmonichackernews.presentation.ArticleTranslationSession
 import com.simon.harmonichackernews.presentation.CommentTargetResolution
 import com.simon.harmonichackernews.presentation.CommentsBackContext
 import com.simon.harmonichackernews.presentation.CommentsBackPolicy
@@ -301,6 +302,10 @@ class AndroidCommentsCoordinator(
                     refreshPresentationCapabilities()
                 }
 
+                override fun onArticleChanged() {
+                    composeController?.articleTranslation?.pageChanged()
+                }
+
                 override fun onPdfPageChanged() {
                     refreshPresentationCapabilities()
                 }
@@ -560,6 +565,10 @@ class AndroidCommentsCoordinator(
             savedItemState = commentsStore.savedItemState,
             referencePreview = commentsStore.referencePreview,
             listener = CommentsFeatureListener(commentsStore, platformCallbacks),
+        )
+        controller.articleTranslation = ArticleTranslationSession(
+            coroutineScope, appComposition.aiSummarySettings, appComposition.network.articleTranslator,
+            session.webViewController::articleUrl, session.webViewController::renderedArticle,
         )
         session.composeController = controller
         navigation.attachCommentsScreenController(this, controller)

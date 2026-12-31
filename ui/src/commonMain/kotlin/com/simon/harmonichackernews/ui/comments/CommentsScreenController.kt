@@ -85,6 +85,7 @@ class CommentsScreenController private constructor(
     val referencePreview: ReferenceLinkPreviewRuntime?,
 ) {
     internal val translations = CommentTranslations()
+    var articleTranslation: ArticleTranslationSession? = null
 
     var screenState by mutableStateOf(
         CommentsScreenState(

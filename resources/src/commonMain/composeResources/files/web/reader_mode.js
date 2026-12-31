@@ -1,5 +1,5 @@
 (function() {
-    if (window.HarmonicReaderMode && window.HarmonicReaderMode.version === 20) {
+    if (window.HarmonicReaderMode && window.HarmonicReaderMode.version === 21) {
         return;
     }
 
@@ -1197,8 +1197,97 @@
         return JSON.stringify(command);
     }
 
+    // Export inert formatting and text, never executable HTML. Read the live document only
+    // when requested: the initial page may have been a challenge or a loading placeholder.
+    function translationArticle() {
+        if (!document.body || /^(just a moment|vercel security checkpoint|access denied|verify you are human)/i.test(document.title) ||
+            document.querySelector('#challenge-running, #challenge-form, #cf-challenge-running')) return null;
+        var lang = document.documentElement.lang || '';
+        var title = '';
+        var root = document.getElementById('harmonic-reader-article');
+        if (root) {
+            title = document.querySelector('#harmonic-reader-mode > h1')?.textContent || '';
+        } else if (/(^|\.)(x|twitter)\.com$/.test(location.hostname)) {
+            // On a status permalink the first tweet may be the parent, not the requested post.
+            var status = location.pathname.match(/\/status\/\d+/);
+            var post = Array.from(document.querySelectorAll('article')).find(function (node) {
+                return status && node.querySelector('a[href$="' + status[0] + '"] time');
+            });
+            var text = post?.querySelector('[data-testid="twitterArticleRichTextView"], [data-testid="tweetText"]');
+            if (!text || !text.innerText.trim()) return null;
+            lang = text.lang || lang;
+            root = text.cloneNode(true);
+            post.querySelectorAll('[data-testid="tweetPhoto"] img').forEach(function (img) {
+                root.appendChild(img.cloneNode(true));
+            });
+        } else {
+            var article = preparedArticle(false);
+            if (article) {
+                root = article.root;
+                title = article.title;
+            } else {
+                var short = document.querySelector('article');
+                if (!short || !short.innerText.trim()) return null;
+                root = short.cloneNode(true);
+                removeNonArticleContent(root);
+                cleanArticle(root);
+            }
+            lang = document.querySelector('article[lang],main[lang]')?.lang || lang;
+        }
+        var blocks = [], runs = [];
+        if (title) blocks.push({heading: 1, runs: [{text: title}]});
+        function flush(style) {
+            if (runs.some(function (r) { return r.text.trim(); })) {
+                blocks.push(Object.assign({runs: runs}, style));
+                style.marker = '';
+            }
+            runs = [];
+        }
+        function walk(node, style, inline) {
+            if (node.nodeType === 3) {
+                runs.push(Object.assign({text: node.nodeValue.replace(/\s+/g, ' ')}, inline));
+                return;
+            }
+            if (node.nodeType !== 1 || node.matches('script,style,form,button,nav,aside,iframe,template,[hidden],[aria-hidden="true"]')) return;
+            var tag = node.localName;
+            if (tag === 'br') { runs.push({text: '\n'}); return; }
+            if (tag === 'img' || tag === 'pre') {
+                flush(style);
+                if (tag === 'pre') blocks.push({pre: true, runs: [{text: node.textContent, code: true}]});
+                else if (node.src) blocks.push({image: node.src, runs: [Object.assign({text: node.alt || '', code: true}, inline)]});
+                return;
+            }
+            var block = /^(p|div|section|article|main|li|ul|ol|h[1-6]|blockquote|figcaption|tr|dt|dd)$/.test(tag);
+            if (block) flush(style);
+            var next = Object.assign({}, style);
+            if (/^h[1-6]$/.test(tag)) next.heading = Number(tag[1]);
+            if (tag === 'blockquote') next.quote = true;
+            if (tag === 'li') {
+                var list = node.parentElement;
+                next.marker = list.localName === 'ol' ? (list.start + Array.from(list.children).indexOf(node)) + '. ' : '• ';
+                next.depth = (style.depth || 0) + 1;
+            }
+            var span = Object.assign({}, inline);
+            if (tag === 'a' && node.href) span.link = node.href;
+            if (tag === 'strong' || tag === 'b') span.bold = true;
+            if (tag === 'em' || tag === 'i') span.italic = true;
+            if (tag === 'code' || tag === 'kbd' || tag === 'samp') {
+                runs.push(Object.assign({text: node.textContent, code: true}, span));
+                return;
+            }
+            node.childNodes.forEach(function (child) { walk(child, next, span); });
+            if (block) flush(next);
+        }
+        walk(root, {}, {});
+        flush({});
+        var result = {lang: lang, blocks: blocks};
+        // Reject oversized renderer messages as a whole instead of silently losing the tail.
+        return blocks.length && JSON.stringify(result).length <= 2097152 ? result : null;
+    }
+
     window.HarmonicReaderMode = {
-        version: 20,
+        version: 21,
+        translationArticle: translationArticle,
         clearReadAloud: function() {
             speechCommand = null;
             var host = document.querySelector("harmonic-listen");

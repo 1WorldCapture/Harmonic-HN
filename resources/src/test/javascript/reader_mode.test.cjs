@@ -56,6 +56,45 @@ async function disable(page) {
     await page.waitForTimeout(600);
 }
 
+test('translation reads the current DOM after verification without enabling reader mode', async () => {
+    const page = await article(true);
+    try {
+        await page.evaluate(() => {
+            document.body.innerHTML = '<form id="challenge-form">Verify you are human</form>';
+        });
+        assert.equal(await page.evaluate(() => HarmonicReaderMode.translationArticle()), null);
+        await page.evaluate(() => {
+            document.body.innerHTML = `<article lang="de"><h1>Headline</h1><p>${'Long text. '.repeat(1600)}</p>
+                <h2>Section</h2><blockquote><p>Quote with <a href="read">link</a></p></blockquote>
+                <ol><li>First item</li><li>Second item</li></ol><pre>  a &lt; b\n</pre>
+                <p>Use <code>foo()</code> here</p><img src="image.png"><p>Last paragraph</p></article>`;
+        });
+        const {lang, blocks} = await page.evaluate(() => HarmonicReaderMode.translationArticle());
+        assert.equal(lang, 'de');
+        assert.ok(blocks.some(b => b.heading === 2 && b.runs[0].text === 'Section'));
+        assert.ok(blocks.some(b => b.quote && b.runs.some(r => r.link === 'https://cdn.test/assets/read')));
+        assert.ok(blocks.some(b => b.marker === '2. '));
+        assert.ok(blocks.some(b => b.pre && b.runs[0].text === '  a < b\n'));
+        assert.ok(blocks.some(b => b.runs.some(r => r.code && r.text === 'foo()')));
+        assert.ok(blocks.some(b => b.image === 'https://cdn.test/assets/image.png'));
+        assert.equal(blocks.at(-1).runs[0].text, 'Last paragraph');
+        assert.equal(await page.locator('#harmonic-reader-mode').count(), 0);
+    } finally { await page.close(); }
+});
+
+test('translation on X picks the requested status, excluding parent and replies', async () => {
+    const page = await browser.newPage();
+    try {
+        await page.route('https://x.com/a/status/42', route => route.fulfill({contentType: 'text/html',
+            body: [41, 42, 43].map(id => `<article><a href="/a/status/${id}"><time>Today</time></a>
+                <div lang="en" data-testid="tweetText">Short post ${id}</div></article>`).join('')}));
+        await page.goto('https://x.com/a/status/42');
+        await page.addScriptTag({content: reader});
+        const result = await page.evaluate(() => HarmonicReaderMode.translationArticle());
+        assert.deepEqual(result.blocks.map(b => b.runs[0].text), ['Short post 42']);
+    } finally { await page.close(); }
+});
+
 async function countDocumentClones(page) {
     await page.evaluate(() => {
         window.documentClones = 0;

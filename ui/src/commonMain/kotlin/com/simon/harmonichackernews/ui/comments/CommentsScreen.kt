@@ -472,6 +472,10 @@ fun CommentsScreen(
                             headerContent()
                         }
                     }
+                    controller.articleTranslation?.takeIf { controller.integratedWebView }?.let { session ->
+                        val article by session.state.collectAsStateWithLifecycle()
+                        article?.let { ArticleTranslationCard(it) { session.open(dragged = false, manual = true) } }
+                    }
                     AnimatedVisibility(
                         visible = controller.usingOfficialApiFallback,
                         enter = fadeIn(),
