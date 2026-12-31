@@ -61,6 +61,8 @@ For selected or filled states, use the same path with `<symbol_name>_fill1_24px.
 
 ## Build Verification
 
+- When asked for an installable Android APK, default to the full `playRelease` universal APK unless the user requests another variant. Follow [the release workflow](.github/workflows/tag.yml): build `:app:bundlePlayRelease`, fuse both feature modules with `bundletool --mode=universal`, and verify ML Kit, LiteRT JNI and signing. Reuse the previous APK's signing key when available so users can update in place.
+
 Use Android Studio's bundled JBR for every Gradle invocation on this machine. For example,
 
 ```sh
